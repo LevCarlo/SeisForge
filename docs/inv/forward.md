@@ -7,9 +7,10 @@
     1. **Layers.** The continuous model becomes a stack of homogeneous
        layers over a half-space, fine enough that the layering changes the
        predictions by much less than the data errors (§1).
-    2. **Predictions.** disba computes surface-wave dispersion (phase or
-       group velocity) and the Rayleigh-wave ellipticity of the layered
-       model at the observed periods (§2).
+    2. **Predictions.** `disba` computes surface-wave dispersion (phase or
+       group velocity) and Rayleigh-wave ellipticity (`hv`), while
+       `seisforge.hvsr` computes the diffuse-field H/V spectral ratio
+       (`hvsr`) of the layered model at the observed periods (§2).
     3. **Misfit.** Each data type contributes an independent Gaussian term,
        with a fixed weight or a sampled scale on its uncertainties (§3).
 
@@ -112,11 +113,32 @@ Computer Programs in Seismology, Herrmann) for the layered model:
   (default: fundamental-mode Rayleigh phase velocity). The root search
   steps in velocity by `dc` (default 0.005 km/s); group velocity is
   differenced with period step `dt` (default 0.025 s).
-- **Ellipticity:** the ratio $|u_x/u_z|$ of horizontal to vertical surface
-  displacement of a Rayleigh mode (default: fundamental). This is the `hv`
-  observable. It is the H/V of a single Rayleigh mode, not the
-  diffuse-field H/V spectral ratio of `seisforge.hvsr`, which also contains
-  Love waves and body waves; data must be the matching quantity.
+- **Ellipticity (`hv`):** the ratio $|u_x/u_z|$ of horizontal to vertical
+  surface displacement of a single Rayleigh mode (default: fundamental). It
+  is not the diffuse-field H/V spectral ratio, which also contains Love
+  waves and body waves; data must be the matching quantity.
+- **Diffuse-field HVSR (`hvsr`):** the full diffuse-field H/V spectral ratio
+  predicted by `seisforge.hvsr` (Rayleigh + Love surface-wave modes and
+  P-SV/SH body waves, invoked via `seisforge inv disp-hvsr`). Key options:
+  - `x_axis`: `period_s` (default) or `frequency_hz` (converted to
+    $T = 1/f$ and sorted ascending in period).
+  - `space`: Gaussian residual space — `linear` (default, residual
+    $\text{HV}_{\text{obs}} - \text{HV}_{\text{pred}}$), `ln` (residual
+    $\ln \text{HV}_{\text{obs}} - \ln \text{HV}_{\text{pred}}$, matching
+    `hv_log_std`), or `log10`. Observed values are always linear H/V;
+    $\sigma$ is the uncertainty in the chosen space.
+  - `horizontal_definition`: `sum` (default) or `mean` ($\sqrt{2}$ smaller),
+    matching `seisforge.hvsr.HorizontalDefinition`. If the `.dat` file
+    carries a `# horizontal_definition: sum|mean` header comment (as written
+    by `write_hvsr_inv_dat`), it is inherited automatically when omitted in
+    `obs.yaml` and raises `ValueError` on conflict.
+  - `solver`: `auto` (default, prefers the compiled Fortran kernel
+    `FortranDiffuseFieldSolver` when available), `fortran`, or `native`.
+    `dispersion_step_km_s` (default `0.001`; `0.005` gives ~2.5× faster MCMC
+    at $<10^{-10}$ relative difference) and `body_quadrature_rtol` (default
+    `1e-6`; `1e-4` gives $<2\times 10^{-6}$ relative difference) tune the
+    speed/accuracy tradeoff. By default `allow_incomplete: false` rejects
+    models with unconverged or skipped modes as $\ln L = -\infty$.
 
 For a homogeneous half-space both are period independent. With
 $\gamma = c^2/V_s^2$, $q = \sqrt{1 - c^2/V_p^2}$ and $s = \sqrt{1 - \gamma}$,
@@ -199,6 +221,8 @@ $h$ runs to its lower bound, because the true model fits exactly.
 !!! verified "Verified"
 
     disba wrappers and request settings (`tests/test_inv_forward.py`);
+    diffuse-field HVSR forward wrapper, log/linear likelihood spaces, header
+    consistency, and end-to-end `disp-hvsr` CLI (`tests/test_inv_disp_hvsr.py`);
     failure policy: solver failures become $-\infty$, other errors stop the
     run (`tests/test_inv_forward_failures.py`); Gaussian likelihood, weights
     and the self-consistent zero (`tests/test_inv_likelihood.py`); noise
@@ -223,13 +247,30 @@ and the likelihood (complete files: `examples/reference_configs/inversion_obs.ya
 `inversion_inv.yaml`):
 
 ```yaml
-# obs.yaml
+# obs.yaml (dispersion + Rayleigh ellipticity: `seisforge inv disp-hv`)
 observations:
   dispersion: {file: data/vph_disp.dat, wave: rayleigh, kind: phase, mode: 0}
   hv: {file: data/hv.dat, noise_parameter: noise.hv}    # optional sampled scale
 forward:
   dispersion: {algorithm: dunkin, dc: 0.005, dt: 0.025}
   hv: {algorithm: dunkin, dc: 0.005}
+```
+
+```yaml
+# obs.yaml (dispersion + diffuse-field HVSR: `seisforge inv disp-hvsr`)
+observations:
+  dispersion: {file: data/vph_disp.dat, wave: rayleigh, kind: phase, mode: 0}
+  hvsr: {file: data/hvsr.dat, x_axis: period_s, space: ln}
+forward:
+  dispersion: {algorithm: dunkin, dc: 0.005}
+  hvsr:
+    horizontal_definition: sum       # sum | mean (checked against .dat header)
+    max_rayleigh_modes: 20
+    max_love_modes: 20
+    include_body_waves: true
+    solver: auto                     # auto | fortran | native
+    dispersion_step_km_s: 0.005      # faster MCMC seed step (default 0.001)
+    body_quadrature_rtol: 1.0e-4     # faster MCMC body integral (default 1e-6)
 ```
 
 ```yaml

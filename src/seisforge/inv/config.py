@@ -20,11 +20,21 @@ from seisforge.inv.config_schema import (
     validate_inv_config,
     validate_obs_config,
 )
-from seisforge.inv.io import load_yaml, read_dispersion_dat, read_hv_dat
-from seisforge.inv.likelihood import DispersionObservation, RayleighHVObservation
+from seisforge.inv.io import (
+    load_yaml,
+    read_dispersion_dat,
+    read_hv_dat,
+    read_hv_dat_header_metadata,
+)
+from seisforge.inv.likelihood import (
+    DiffuseFieldHVObservation,
+    DispersionObservation,
+    HVObservation,
+    RayleighHVObservation,
+)
 
 
-InversionKind = Literal["disp", "hv", "disp_hv"]
+InversionKind = Literal["disp", "hv", "disp_hv", "hvsr", "disp_hvsr"]
 
 
 @dataclass(frozen=True)
@@ -104,7 +114,7 @@ def config_with_observations(
     dispersion_file = None
     hv_file = None
 
-    if kind in {"disp", "disp_hv"}:
+    if kind in {"disp", "disp_hv", "disp_hvsr"}:
         dispersion_spec = observation_specs.get("dispersion", {})
         dispersion_file = _observation_file(dispersion_spec, base_dir=obs_base_dir)
         if dispersion_file is None:
@@ -129,6 +139,33 @@ def config_with_observations(
             hv.pop("file", None)
             hv.update(read_hv_dat(hv_file))
             observations["hv"] = hv
+
+    if kind in {"hvsr", "disp_hvsr"}:
+        hvsr_spec = observation_specs.get("hvsr", {})
+        hv_file = _observation_file(hvsr_spec, base_dir=obs_base_dir)
+        if hv_file is None:
+            if require_observations:
+                raise ValueError("observations.hvsr.file is required for HVSR runs.")
+        else:
+            hvsr = copy.deepcopy(hvsr_spec)
+            hvsr.pop("file", None)
+            header_meta = read_hv_dat_header_metadata(hv_file)
+            header_hdef = header_meta.get("horizontal_definition")
+            if header_hdef is not None:
+                configured_hdef = hvsr.get("horizontal_definition")
+                if (
+                    configured_hdef is not None
+                    and str(configured_hdef).lower() != header_hdef
+                ):
+                    raise ValueError(
+                        f"{hv_file} declares '# horizontal_definition: {header_hdef}', "
+                        f"which conflicts with observations.hvsr.horizontal_definition="
+                        f"{configured_hdef!r}."
+                    )
+                hvsr.setdefault("horizontal_definition", header_hdef)
+            x_axis = hvsr.get("x_axis", "period_s")
+            hvsr.update(read_hv_dat(hv_file, x_axis=x_axis))
+            observations["hvsr"] = hvsr
 
     if observations and require_observations:
         run_config["observations"] = observations
@@ -156,18 +193,26 @@ def observation_specs_from_config(obs_config: dict | None) -> dict:
 
 def observations_from_config(
     config: dict | None,
-) -> tuple[DispersionObservation | None, RayleighHVObservation | None]:
+) -> tuple[DispersionObservation | None, HVObservation | None]:
     """Build domain observation objects from merged observation config."""
 
     config = config or {}
     dispersion_cfg = config.get("dispersion")
     hv_cfg = config.get("hv", config.get("rayleigh_hv"))
+    hvsr_cfg = config.get("hvsr")
+    if hv_cfg is not None and hvsr_cfg is not None:
+        raise ValueError("observations cannot specify both hv/rayleigh_hv and hvsr in one run.")
     dispersion = (
         dispersion_observation_from_config(dispersion_cfg)
         if dispersion_cfg is not None
         else None
     )
-    hv = rayleigh_hv_observation_from_config(hv_cfg) if hv_cfg is not None else None
+    if hvsr_cfg is not None:
+        hv: HVObservation | None = diffuse_field_hv_observation_from_config(hvsr_cfg)
+    elif hv_cfg is not None:
+        hv = rayleigh_hv_observation_from_config(hv_cfg)
+    else:
+        hv = None
     return dispersion, hv
 
 
@@ -195,6 +240,24 @@ def rayleigh_hv_observation_from_config(config: dict) -> RayleighHVObservation:
         wave=config.get("wave", "rayleigh"),
         algorithm=config.get("algorithm", "dunkin"),
         dc=config.get("dc", 0.005),
+        noise_parameter=config.get("noise_parameter"),
+    )
+
+
+def diffuse_field_hv_observation_from_config(config: dict) -> DiffuseFieldHVObservation:
+    return DiffuseFieldHVObservation(
+        periods=config["periods"],
+        hv=config.get("hv", config.get("values")),
+        sigma=config["sigma"],
+        horizontal_definition=config.get("horizontal_definition", "sum"),
+        max_rayleigh_modes=int(config.get("max_rayleigh_modes", 20)),
+        max_love_modes=int(config.get("max_love_modes", 20)),
+        include_body_waves=bool(config.get("include_body_waves", True)),
+        solver=config.get("solver", "auto"),
+        allow_incomplete=bool(config.get("allow_incomplete", False)),
+        dispersion_step_km_s=float(config.get("dispersion_step_km_s", 0.001)),
+        body_quadrature_rtol=float(config.get("body_quadrature_rtol", 1.0e-6)),
+        space=config.get("space", "linear"),
         noise_parameter=config.get("noise_parameter"),
     )
 

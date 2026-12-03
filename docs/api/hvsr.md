@@ -36,3 +36,19 @@
       members:
         - HVDFAReferenceSolver
         - predict_with_hvdfa
+
+::: seisforge.hvsr.measure
+    options:
+      members:
+        - HVSRInputConfig
+        - HVSRProcessingConfig
+        - HVSROutputConfig
+        - HVSRRunConfig
+        - HVSRMeasureConfig
+        - load_hvsr_measure_config
+        - StationHVSRResult
+        - HVSRMeasureRunSummary
+        - measure_station_hvsr
+        - run_hvsr_measure
+        - hvsrpy_available
+        - horizontal_definition_to_hvsrpy

@@ -30,6 +30,8 @@ Publications and software whose methods SeisForge implements or follows.
 |---|---|
 | Sánchez-Sesma, F. J., et al. (2011). A theory for microtremor H/V spectral ratio: application for a layered medium. *Geophysical Journal International*, 186, 221-225. | [Diffuse-field H/V](hvsr/index.md) |
 | García-Jerez, A., Piña-Flores, J., Sánchez-Sesma, F. J., Luzón, F., & Perton, M. (2016). A computer code for forward calculation and inversion of the H/V spectral ratio under the diffuse field assumption. *Computers & Geosciences*, 97, 67-78. | HV-DFA reference solver |
+| Cox, B. R., Cheng, T., Vantassel, J. P., & Manuel, L. (2020). A statistical representation and frequency-domain window-rejection algorithm for single-station HVSR measurements. *Geophysical Journal International*, 221(3), 2170-2183. | [HVSR measurement](hvsr/measure.md): lognormal stats & FDWRA |
+| Konno, K., & Ohmachi, T. (1998). Ground-motion characteristics estimated from spectral ratio between horizontal and vertical components of microtremor. *Bulletin of the Seismological Society of America*, 88(1), 228-241. | [HVSR measurement](hvsr/measure.md): spectral smoothing |
 
 ## Inversion
 
@@ -51,5 +53,6 @@ Publications and software whose methods SeisForge implements or follows.
 |---|---|
 | [disba](https://github.com/keurfonluu/disba) (K. Luu), a numba port of Herrmann's Computer Programs in Seismology surface-wave codes | dispersion and ellipticity forward models |
 | [HV-DFA](https://github.com/agarcia-jerez/HV-DFA) | optional H/V reference solver |
+| [hvsrpy](https://hvsrpy.readthedocs.io/) (J. P. Vantassel, GPLv3) | optional 3C HVSR measurement backend ([HVSR measurement](hvsr/measure.md)) |
 | Fortran AFTAN and PyAFTAN | reference implementations for AFTAN ([AFTAN](ant/dispersion.md)) |
 | PyGRT | independent check of the synthetic receiver functions |

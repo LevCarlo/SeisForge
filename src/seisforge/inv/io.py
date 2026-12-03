@@ -12,7 +12,11 @@ import yaml
 from seisforge.inv.config_schema import prepare_inv_config, validate_model_config
 from seisforge.inv.diagnostics import ConvergenceDiagnostics
 from seisforge.inv.ensemble import VsEnsemble
-from seisforge.inv.forward import DispersionRequest, RayleighHVRequest
+from seisforge.inv.forward import (
+    DiffuseFieldHVRequest,
+    DispersionRequest,
+    RayleighHVRequest,
+)
 from seisforge.inv.model import (
     DiscretizationConfig,
     LayeredVsModel,
@@ -153,6 +157,20 @@ def rayleigh_hv_request_from_config(config: dict) -> RayleighHVRequest:
     )
 
 
+def diffuse_field_hv_request_from_config(config: dict) -> DiffuseFieldHVRequest:
+    return DiffuseFieldHVRequest(
+        periods=config["periods"],
+        horizontal_definition=config.get("horizontal_definition", "sum"),
+        max_rayleigh_modes=int(config.get("max_rayleigh_modes", 20)),
+        max_love_modes=int(config.get("max_love_modes", 20)),
+        include_body_waves=bool(config.get("include_body_waves", True)),
+        solver=config.get("solver", "auto"),
+        allow_incomplete=bool(config.get("allow_incomplete", False)),
+        dispersion_step_km_s=float(config.get("dispersion_step_km_s", 0.001)),
+        body_quadrature_rtol=float(config.get("body_quadrature_rtol", 1.0e-6)),
+    )
+
+
 def read_three_column_dat(path: str | Path, *, value_name: str) -> dict[str, np.ndarray]:
     """Read period, observed value, and one-sigma uncertainty columns."""
 
@@ -194,10 +212,59 @@ def read_dispersion_dat(path: str | Path) -> dict[str, np.ndarray]:
     return read_three_column_dat(path, value_name="velocity")
 
 
-def read_hv_dat(path: str | Path) -> dict[str, np.ndarray]:
-    """Read period, Rayleigh H/V, and uncertainty columns."""
+def read_hv_dat(
+    path: str | Path,
+    *,
+    x_axis: str = "period_s",
+) -> dict[str, np.ndarray]:
+    """Read period (or frequency), H/V, and uncertainty columns.
 
-    return read_three_column_dat(path, value_name="hv")
+    When ``x_axis='frequency_hz'``, the first column is interpreted as
+    frequency in Hz, converted to period ``1 / f`` in seconds, and sorted in
+    ascending period order.
+    """
+    axis = str(x_axis).lower()
+    if axis not in {"period_s", "frequency_hz"}:
+        raise ValueError(f"x_axis must be 'period_s' or 'frequency_hz', got {x_axis!r}.")
+    data = read_three_column_dat(path, value_name="hv")
+    if axis == "period_s":
+        return data
+    periods = 1.0 / data["periods"]
+    order = np.argsort(periods)
+    return {
+        "periods": periods[order],
+        "hv": data["hv"][order],
+        "sigma": data["sigma"][order],
+    }
+
+
+def read_hv_dat_header_metadata(path: str | Path) -> dict[str, str]:
+    """Parse key-value metadata from leading ``#`` comments in an H/V ``.dat`` file.
+
+    Currently recognizes ``# horizontal_definition: sum|mean`` (as written by
+    ``seisforge.hvsr.measure.io.write_hvsr_inv_dat``).
+    """
+    path = Path(path)
+    metadata: dict[str, str] = {}
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            for line in file:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                if not stripped.startswith("#"):
+                    break
+                body = stripped[1:].strip()
+                if ":" not in body:
+                    continue
+                key, value = body.split(":", 1)
+                key = key.strip().lower()
+                value = value.strip().lower()
+                if key == "horizontal_definition" and value:
+                    metadata["horizontal_definition"] = value
+    except OSError as exc:
+        raise FileNotFoundError(f"Could not read observation file: {path}") from exc
+    return metadata
 
 
 def mcmc_result_to_xarray(

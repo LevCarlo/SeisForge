@@ -19,15 +19,16 @@ predictive ensembles) call the target directly and are not counted.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from seisforge.inv.likelihood import (
     DispersionObservation,
+    HVObservation,
     JointLikelihoodResult,
-    RayleighHVObservation,
+    LikelihoodTerm,
     evaluate_joint_likelihood,
 )
 from seisforge.inv.model_config import parameter_references
@@ -72,23 +73,40 @@ class JointInversionTarget:
 
     prior: GeophysicalPrior
     dispersion: DispersionObservation | None = None
-    hv: RayleighHVObservation | None = None
+    hv: HVObservation | None = None
     dispersion_weight: float = 1.0
     hv_weight: float = 1.0
+    extra_observations: tuple[LikelihoodTerm, ...] = ()
+    extra_weights: Mapping[str, float] = field(default_factory=dict)
 
     def __post_init__(self):
-        if self.dispersion is None and self.hv is None:
+        extra_obs = tuple(self.extra_observations)
+        extra_w = {str(k): float(v) for k, v in self.extra_weights.items()}
+        object.__setattr__(self, "extra_observations", extra_obs)
+        object.__setattr__(self, "extra_weights", extra_w)
+
+        if self.dispersion is None and self.hv is None and not extra_obs:
             raise ValueError("At least one observation must be provided.")
         if self.dispersion_weight < 0 or self.hv_weight < 0:
             raise ValueError("Likelihood weights must be non-negative.")
+
+        seen_labels: set[str] = set()
+        if self.dispersion is not None:
+            seen_labels.add("dispersion")
+        if self.hv is not None:
+            seen_labels.add("hv")
+        for obs in extra_obs:
+            if obs.name in seen_labels:
+                raise ValueError(f"Duplicate observation name in target: {obs.name!r}.")
+            seen_labels.add(obs.name)
+            if extra_w.get(obs.name, 1.0) < 0:
+                raise ValueError(f"Likelihood weight for {obs.name!r} must be non-negative.")
+
         names = self.prior.parameterization.names
         model_parameters = parameter_references(self.prior.parameterization.model_config)
         indices = {}
-        for label, observation, weight in (
-            ("dispersion", self.dispersion, self.dispersion_weight),
-            ("hv", self.hv, self.hv_weight),
-        ):
-            name = None if observation is None else observation.noise_parameter
+        for label, observation, weight in self.all_observations():
+            name = observation.noise_parameter
             if name is None:
                 continue
             if name not in names:
@@ -101,6 +119,17 @@ class JointInversionTarget:
                 )
             indices[label] = names.index(name)
         object.__setattr__(self, "_noise_indices", indices)
+
+    def all_observations(self) -> tuple[tuple[str, LikelihoodTerm, float], ...]:
+        """Return ``(label, observation, weight)`` for every active observable."""
+        items: list[tuple[str, LikelihoodTerm, float]] = []
+        if self.dispersion is not None:
+            items.append(("dispersion", self.dispersion, float(self.dispersion_weight)))
+        if self.hv is not None:
+            items.append(("hv", self.hv, float(self.hv_weight)))
+        for obs in self.extra_observations:
+            items.append((obs.name, obs, float(self.extra_weights.get(obs.name, 1.0))))
+        return tuple(items)
 
     def noise_scales(self, theta) -> dict[str, float]:
         """Noise scale ``h = 10**theta[noise_parameter]`` per observation that has one."""
@@ -128,6 +157,9 @@ class JointInversionTarget:
             hv_weight=self.hv_weight,
             dispersion_noise_scale=scales.get("dispersion", 1.0),
             hv_noise_scale=scales.get("hv", 1.0),
+            terms=self.extra_observations,
+            weights=self.extra_weights,
+            noise_scales=scales,
         )
         if not likelihood_result.success:
             return JointPosteriorResult(

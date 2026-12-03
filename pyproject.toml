@@ -37,10 +37,12 @@ dev = [
     "pytest",
     "ruff",
 ]
-# disba is a core dependency; inv and hvsr stay as no-op extras so existing
+# disba is a core dependency; inv stays as a no-op extra so existing
 # `pip install seisforge[inv]` commands keep working.
 inv = []
-hvsr = []
+hvsr = [
+    "hvsrpy>=2.0",
+]
 hvsr-fortran = [
     "meson>=1.3",
     "ninja",

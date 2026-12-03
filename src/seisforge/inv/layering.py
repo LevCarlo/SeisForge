@@ -58,7 +58,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from seisforge.inv.forward import predict_dispersion, predict_rayleigh_hv
+from seisforge.inv.forward import predict_dispersion, predict_hv
 from seisforge.inv.model import (
     DiscretizationConfig,
     LayeredModel,
@@ -406,7 +406,15 @@ def layering_observable_error(
         )
         if periods.size == 0:
             raise ValueError(f"No common periods to compare for {value_name}.")
-        difference = getattr(test, value_name)[i_test] - getattr(ref, value_name)[i_ref]
+        test_vals = getattr(test, value_name)[i_test]
+        ref_vals = getattr(ref, value_name)[i_ref]
+        space = getattr(item, "space", "linear")
+        if space == "ln":
+            difference = np.log(test_vals) - np.log(ref_vals)
+        elif space == "log10":
+            difference = np.log10(test_vals) - np.log10(ref_vals)
+        else:
+            difference = test_vals - ref_vals
         ratio = None
         if sigma is not None:
             requested = np.asarray(request.periods, dtype=float)
@@ -425,7 +433,7 @@ def layering_observable_error(
         reference_n_layers=int(layered_ref.n_layers),
         reference_dz_km=float(reference.dz),
         dispersion=compare(dispersion, predict_dispersion, "velocity"),
-        hv=compare(hv, predict_rayleigh_hv, "hv"),
+        hv=compare(hv, predict_hv, "hv"),
     )
 
 

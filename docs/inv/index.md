@@ -1,7 +1,8 @@
 # Bayesian Vs(z) Inversion: Overview
 
 `seisforge.inv` estimates the shear-wave velocity profile Vs(z) below one
-station from surface-wave dispersion, Rayleigh-wave ellipticity, or both.
+station from surface-wave dispersion, Rayleigh-wave ellipticity,
+diffuse-field H/V spectral ratio (HVSR), or a joint combination of them.
 The answer is not one model but a sample of the posterior distribution
 
 $$
@@ -25,15 +26,16 @@ $$
 
 ## Inputs
 
-The data are curves of value against period with one-sigma errors, in
-three-column text files (`period_s value one_sigma`, `#` comments). Where a
-dispersion curve comes from is open: an AFTAN measurement, a local curve
-from Eikonal or Helmholtz phase-velocity maps or from two-step tomography,
-or another program. So is the choice of $\sigma$ (a standard error, a
-spread, a floor); it sets the weight of every datum and is part of the
-result. The ellipticity observable is the H/V of a Rayleigh mode, not the
-diffuse-field H/V spectral ratio
-([forward page](forward.md#2-forward-observables)).
+The data are curves of value against period (or frequency, for `hvsr`) with
+one-sigma errors, in three-column text files (`period_s value one_sigma`,
+`#` comments). Where a dispersion curve comes from is open: an AFTAN
+measurement, a local curve from Eikonal or Helmholtz phase-velocity maps or
+from two-step tomography, or another program. So is the choice of $\sigma$
+(a standard error, a spread, a floor); it sets the weight of every datum
+and is part of the result. Two distinct H/V observables are supported and
+must not be mixed: `hv` is the ellipticity of a single Rayleigh mode
+(`disba`), while `hvsr` is the diffuse-field H/V spectral ratio of
+`seisforge.hvsr` ([forward page](forward.md#2-forward-observables)).
 
 ## What the method cannot do
 
@@ -49,8 +51,9 @@ therefore part of every inversion.
 ## Usage
 
 ```bash
-seisforge inv disp-hv --inv inv.yaml --obs obs.yaml -o output     # also: inv disp, inv hv
-seisforge inv disp-hv --inv inv.yaml -o output_prior --prior-only
+seisforge inv disp-hv   --inv inv.yaml --obs obs.yaml -o output     # dispersion + Rayleigh ellipticity
+seisforge inv disp-hvsr --inv inv.yaml --obs obs.yaml -o output     # dispersion + diffuse-field HVSR
+seisforge inv disp-hv   --inv inv.yaml -o output_prior --prior-only # also: inv disp, inv hv
 ```
 
 `obs.yaml` names the data files and the solver settings; `inv.yaml` holds

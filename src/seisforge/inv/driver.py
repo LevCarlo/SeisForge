@@ -450,15 +450,34 @@ def _run_attrs(
         )
     if setup.target is not None and setup.target.hv is not None:
         hv = setup.target.hv
-        attrs.update(
-            {
-                "hv_wave": hv.wave,
-                "hv_mode": int(hv.mode),
-                "hv_algorithm": hv.algorithm,
-                "hv_dc": float(hv.dc),
-                "hv_noise_parameter": hv.noise_parameter or "none",
-            }
-        )
+        from seisforge.inv.likelihood import DiffuseFieldHVObservation
+
+        if isinstance(hv, DiffuseFieldHVObservation):
+            attrs.update(
+                {
+                    "hv_observable": "diffuse_field_hvsr",
+                    "hv_horizontal_definition": hv.horizontal_definition,
+                    "hv_space": hv.space,
+                    "hv_max_rayleigh_modes": int(hv.max_rayleigh_modes),
+                    "hv_max_love_modes": int(hv.max_love_modes),
+                    "hv_include_body_waves": str(hv.include_body_waves).lower(),
+                    "hv_solver": hv.solver,
+                    "hv_allow_incomplete": str(hv.allow_incomplete).lower(),
+                    "hv_dispersion_step_km_s": float(hv.dispersion_step_km_s),
+                    "hv_body_quadrature_rtol": float(hv.body_quadrature_rtol),
+                    "hv_noise_parameter": hv.noise_parameter or "none",
+                }
+            )
+        else:
+            attrs.update(
+                {
+                    "hv_wave": hv.wave,
+                    "hv_mode": int(hv.mode),
+                    "hv_algorithm": hv.algorithm,
+                    "hv_dc": float(hv.dc),
+                    "hv_noise_parameter": hv.noise_parameter or "none",
+                }
+            )
     attrs.update(software_provenance())
     return attrs
 

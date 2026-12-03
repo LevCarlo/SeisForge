@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
-from seisforge.cli import ant, init, inv, rf
+from seisforge.cli import ant, hvsr, init, inv, rf
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="domain", metavar="<domain>")
     rf.register(subparsers)
     ant.register(subparsers)
+    hvsr.register(subparsers)
     inv.register(subparsers)
     init.register(subparsers)
 

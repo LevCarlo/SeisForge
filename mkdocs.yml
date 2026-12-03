@@ -76,6 +76,7 @@ nav:
   - HVSR:
       - Diffuse-field H/V: hvsr/index.md
       - Surface Green function: hvsr/green_function.md
+      - SDS measurement (hvsrpy): hvsr/measure.md
   - Inversion:
       - Overview: inv/index.md
       - Model space and prior: inv/model.md

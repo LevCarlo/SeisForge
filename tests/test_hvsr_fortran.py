@@ -85,32 +85,30 @@ def test_fortran_full_solver_matches_python_native_solver() -> None:
     np.testing.assert_allclose(actual.hvsr, expected.hvsr, rtol=1e-9)
 
 
-def test_fortran_records_the_modes_it_leaves_out() -> None:
-    # Rayleigh mode 7 at this frequency: the Fortran refinement (65 samples,
-    # bisection) finds no sign change near the disba seed, the Python one
-    # (with its seed-neighbour search) does. Before: dropped silently, status
-    # OK, H/V 2e-4 off the native value with nothing to show why.
+def test_fortran_refines_narrow_high_mode_like_native() -> None:
+    # Rayleigh mode 7 at this frequency has a narrow zero near the disba seed;
+    # with local seed-neighbour bracketing and Brent refinement, Fortran now
+    # resolves it accurately and matches NativeDiffuseFieldSolver.
     frequency = [3.5719274595219535]
     settings = DiffuseFieldSettings(max_rayleigh_modes=8, max_love_modes=0)
     actual = FortranDiffuseFieldSolver()(_reference_model(), frequency, settings)
     expected = NativeDiffuseFieldSolver()(_reference_model(), frequency, settings)
 
-    (issue,) = actual.diagnostics[0].issues
-    assert (issue.term, issue.mode) == ("rayleigh", 7)
-    assert actual.diagnostics[0].status is ForwardStatus.INCOMPLETE
+    assert actual.diagnostics[0].status is ForwardStatus.OK
     assert expected.diagnostics[0].status is ForwardStatus.OK
+    np.testing.assert_allclose(actual.hvsr, expected.hvsr, rtol=1e-9)
 
 
 def test_fortran_skip_codes_carry_frequency_mode_and_reason(monkeypatch) -> None:
-    seeds = fortran_module.phase_velocity_seeds_km_s
+    seed_matrix = fortran_module.phase_velocity_seed_matrix_km_s
 
-    def shifted(model, frequencies, mode, wave, **kwargs):
-        values = seeds(model, frequencies, mode, wave, **kwargs)
-        if wave == "love" and mode == 1:
-            values = values + 0.05  # far outside the +-3 dc refinement window
+    def shifted(model, frequencies, max_modes, wave, **kwargs):
+        values = seed_matrix(model, frequencies, max_modes, wave, **kwargs)
+        if wave == "love" and max_modes > 1:
+            values[:, 1] = values[:, 1] + 0.05  # far outside the +-3 dc refinement window
         return values
 
-    monkeypatch.setattr(fortran_module, "phase_velocity_seeds_km_s", shifted)
+    monkeypatch.setattr(fortran_module, "phase_velocity_seed_matrix_km_s", shifted)
     frequencies = np.array([2.0, 3.0])
     result = fortran_surface_wave_green_contributions(
         _reference_model(),

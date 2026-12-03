@@ -113,6 +113,62 @@ def phase_velocity_seeds_km_s(
     return seeds
 
 
+def phase_velocity_seed_matrix_km_s(
+    model: ElasticLayerModel,
+    frequencies_hz,
+    max_modes: int,
+    wave: str,
+    *,
+    dc_km_s: float = 0.001,
+) -> np.ndarray:
+    """Track modes ``0..max_modes-1`` reusing one ``PhaseDispersion`` instance.
+
+    Stops early once a mode has no roots on ``frequencies_hz`` (matching
+    `surface_wave_green_contributions`) and returns a Fortran-contiguous
+    ``(n_freq, max_modes)`` array filled with ``NaN`` for unavailable modes.
+    """
+
+    frequencies = np.asarray(frequencies_hz, dtype=np.float64)
+    if frequencies.ndim != 1 or frequencies.size == 0:
+        raise ValueError("frequencies_hz must be a non-empty one-dimensional array")
+    if not np.all(np.isfinite(frequencies)) or np.any(frequencies <= 0.0):
+        raise ValueError("frequencies_hz must contain finite positive values")
+
+    result_matrix = np.full((frequencies.size, max_modes), np.nan, dtype=np.float64, order="F")
+    if max_modes == 0:
+        return result_matrix
+
+    periods = 1.0 / frequencies
+    order = np.argsort(periods, kind="stable")
+    sorted_periods = periods[order]
+    PhaseDispersion = _phase_dispersion_class()
+    solver = PhaseDispersion(*_disba_model(model), algorithm="dunkin", dc=dc_km_s)
+
+    for mode in range(max_modes):
+        try:
+            res = solver(sorted_periods, mode=mode, wave=wave)
+        except _solver_failures():
+            break
+        if res.velocity.size == 0:
+            break
+        sorted_seeds = np.full(frequencies.size, np.nan)
+        positions = np.searchsorted(sorted_periods, res.period)
+        valid = positions < sorted_periods.size
+        positions = positions[valid]
+        velocities = np.asarray(res.velocity, dtype=np.float64)[valid]
+        exact = np.isclose(
+            sorted_periods[positions],
+            np.asarray(res.period, dtype=np.float64)[valid],
+            rtol=1.0e-12,
+            atol=0.0,
+        )
+        if not np.any(exact):
+            break
+        sorted_seeds[positions[exact]] = velocities[exact]
+        result_matrix[order, mode] = sorted_seeds
+    return result_matrix
+
+
 def _frequency_function(
     model: ElasticLayerModel,
     frequency_hz: float,

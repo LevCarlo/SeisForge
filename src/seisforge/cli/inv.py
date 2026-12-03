@@ -19,6 +19,7 @@ def register(
     _register_disp(inv_subparsers)
     _register_hv(inv_subparsers)
     _register_disp_hv(inv_subparsers)
+    _register_disp_hvsr(inv_subparsers)
     return parser
 
 
@@ -116,6 +117,18 @@ def _register_disp_hv(
     parser.set_defaults(func=_run_disp_hv)
 
 
+def _register_disp_hvsr(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    parser = subparsers.add_parser(
+        "disp-hvsr",
+        help="Jointly invert dispersion and diffuse-field HVSR observations.",
+        description="Jointly invert dispersion and diffuse-field HVSR observations.",
+    )
+    _add_common_arguments(parser)
+    parser.set_defaults(func=_run_disp_hvsr)
+
+
 def _run_disp(args: argparse.Namespace) -> int:
     from seisforge.inv.driver import run_inversion
 
@@ -157,6 +170,24 @@ def _run_disp_hv(args: argparse.Namespace) -> int:
 
     run_inversion(
         kind="disp_hv",
+        inv_file=args.inv,
+        obs_file=args.obs,
+        output=args.output,
+        prior_only=args.prior_only,
+        with_prior=args.with_prior,
+        overwrite=args.overwrite,
+        progress=args.progress,
+        progress_every=args.progress_every,
+        log_level=args.log_level,
+    )
+    return 0
+
+
+def _run_disp_hvsr(args: argparse.Namespace) -> int:
+    from seisforge.inv.driver import run_inversion
+
+    run_inversion(
+        kind="disp_hvsr",
         inv_file=args.inv,
         obs_file=args.obs,
         output=args.output,

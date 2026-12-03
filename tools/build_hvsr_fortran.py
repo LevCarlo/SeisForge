@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,8 @@ DESTINATION = ROOT / "src" / "seisforge" / "hvsr"
 
 
 def main() -> None:
+    env = os.environ.copy()
+    env.setdefault("FFLAGS", "-O3")
     with tempfile.TemporaryDirectory(prefix="seisforge-f2py-") as temporary:
         build_dir = Path(temporary)
         shutil.copy2(TYPE_MAP, build_dir / TYPE_MAP.name)
@@ -34,6 +37,7 @@ def main() -> None:
                 "meson",
             ],
             cwd=build_dir,
+            env=env,
             check=True,
         )
         candidates = list(build_dir.glob("_hvsr_fortran*.so")) + list(

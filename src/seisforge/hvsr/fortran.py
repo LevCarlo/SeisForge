@@ -23,7 +23,7 @@ from .body_waves import (
     body_wave_segments,
 )
 from .core import assemble_diffuse_field_prediction
-from .dispersion import phase_velocity_seeds_km_s
+from .dispersion import phase_velocity_seed_matrix_km_s
 from .models import (
     ContributionIssue,
     DiffuseFieldPrediction,
@@ -141,20 +141,20 @@ def fortran_surface_wave_green_contributions(
     settings = settings or SurfaceWaveSettings()
     frequencies = _validated_frequencies(frequencies_hz)
 
-    def seeds(wave: str, modes: int) -> np.ndarray:
-        result = np.empty((frequencies.size, modes), dtype=np.float64, order="F")
-        for mode in range(modes):
-            result[:, mode] = phase_velocity_seeds_km_s(
-                model,
-                frequencies,
-                mode,
-                wave,
-                dc_km_s=settings.dispersion_step_km_s,
-            )
-        return result
-
-    rayleigh_seeds = seeds("rayleigh", settings.max_rayleigh_modes)
-    love_seeds = seeds("love", settings.max_love_modes)
+    rayleigh_seeds = phase_velocity_seed_matrix_km_s(
+        model,
+        frequencies,
+        settings.max_rayleigh_modes,
+        "rayleigh",
+        dc_km_s=settings.dispersion_step_km_s,
+    )
+    love_seeds = phase_velocity_seed_matrix_km_s(
+        model,
+        frequencies,
+        settings.max_love_modes,
+        "love",
+        dc_km_s=settings.dispersion_step_km_s,
+    )
     (
         rayleigh_horizontal,
         rayleigh_vertical,

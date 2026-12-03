@@ -152,6 +152,62 @@ class BoundaryNonDecreasingVsConstraint:
 
 
 @dataclass(frozen=True)
+class InterfaceReflectivityConstraint:
+    """Require a specified normal-incidence impedance reflectivity polarity at an interface.
+
+    Uses ``layered.segment_index`` to locate the boundary between
+    ``segment_index <= interface_index`` and ``segment_index > interface_index``.
+    ``sign = +1`` requires downward impedance increase (e.g. sediment-basement),
+    ``sign = -1`` requires downward impedance decrease. When
+    ``min_abs_reflectivity == 0.0``, strict sign (``sign * R > 0``) is required.
+    """
+
+    interface_index: int = 0
+    phase: str = "P"
+    sign: int = 1
+    min_abs_reflectivity: float = 0.0
+    name: str = "interface_reflectivity"
+
+    def __post_init__(self):
+        if not isinstance(self.interface_index, (int, np.integer)) or isinstance(
+            self.interface_index, bool
+        ) or int(self.interface_index) < 0:
+            raise ValueError("interface_index must be a non-negative integer.")
+        object.__setattr__(self, "interface_index", int(self.interface_index))
+        phase = str(self.phase).upper()
+        if phase not in {"P", "S"}:
+            raise ValueError(f"phase must be 'P' or 'S', got {self.phase!r}.")
+        object.__setattr__(self, "phase", phase)
+        if self.sign not in (-1, 1):
+            raise ValueError(f"sign must be +1 or -1, got {self.sign!r}.")
+        min_abs = float(self.min_abs_reflectivity)
+        if not np.isfinite(min_abs) or not (0.0 <= min_abs < 1.0):
+            raise ValueError("min_abs_reflectivity must be finite and in [0, 1).")
+        object.__setattr__(self, "min_abs_reflectivity", min_abs)
+
+    def check(self, model: ParameterizedVsModel, layered: LayeredModel) -> bool:
+        if layered.segment_index is None:
+            return False
+        seg = np.asarray(layered.segment_index, dtype=int)
+        above = np.flatnonzero(seg <= self.interface_index)
+        below = np.flatnonzero(seg > self.interface_index)
+        if len(above) == 0 or len(below) == 0:
+            return False
+        i_above = int(above[-1])
+        i_below = int(below[0])
+        velocities = layered.vp if self.phase == "P" else layered.vs
+        z_above = float(layered.rho[i_above] * velocities[i_above])
+        z_below = float(layered.rho[i_below] * velocities[i_below])
+        if z_above <= 0.0 or z_below <= 0.0:
+            return False
+        refl = (z_below - z_above) / (z_below + z_above)
+        signed = self.sign * refl
+        if self.min_abs_reflectivity == 0.0:
+            return bool(signed > 0.0)
+        return bool(signed >= self.min_abs_reflectivity)
+
+
+@dataclass(frozen=True)
 class VsRangeConstraint:
     """Continuous Vs(z) within ``bounds`` (km/s) over ``depth_range`` (km)."""
 
@@ -295,6 +351,13 @@ def _constraint_from_config(config: dict, evaluation: str) -> PhysicalConstraint
         return VpVsRangeConstraint(bounds=_as_pair(config["bounds"]))
     if constraint_type in {"boundary_non_decreasing_vs", "boundary_vs"}:
         return BoundaryNonDecreasingVsConstraint(tolerance=float(config.get("tolerance", 0.0)))
+    if constraint_type == "interface_reflectivity":
+        return InterfaceReflectivityConstraint(
+            interface_index=int(config.get("interface_index", 0)),
+            phase=str(config.get("phase", "P")),
+            sign=int(config.get("sign", 1)),
+            min_abs_reflectivity=float(config.get("min_abs_reflectivity", 0.0)),
+        )
     depth_range = _optional_pair(config.get("depth_range"))
     if evaluation == "grid":
         dz = float(config.get("dz", 0.1))

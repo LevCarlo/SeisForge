@@ -115,6 +115,9 @@ _LAYER_CONSTRAINT_KEYS = {
     "vp_vs_range": frozenset({"type", "bounds"}),
     "boundary_non_decreasing_vs": frozenset({"type", "tolerance"}),
     "boundary_vs": frozenset({"type", "tolerance"}),
+    "interface_reflectivity": frozenset(
+        {"type", "interface_index", "phase", "sign", "min_abs_reflectivity"}
+    ),
 }
 CONSTRAINT_KEYS = {
     **_LAYER_CONSTRAINT_KEYS,
@@ -165,13 +168,26 @@ ADAPTATION_KEYS = frozenset(
 )
 TEMPERING_KEYS = frozenset({"temperatures", "n_temperatures", "max_temperature", "swap_interval"})
 
-# Observations: ``hv`` and ``rayleigh_hv`` are aliases. An observation entry
+# Observations: ``hv`` and ``rayleigh_hv`` are aliases (Rayleigh ellipticity);
+# ``hvsr`` is diffuse-field H/V spectral ratio (DFA HVSR). An observation entry
 # holds its file and metadata (obs.yaml), forward settings merged from
 # ``forward``, and, in the merged run configuration, the data arrays
 # (``velocity``/``hv`` or the alias ``values``).
-OBSERVATION_TYPES = frozenset({"dispersion", "hv", "rayleigh_hv"})
+OBSERVATION_TYPES = frozenset({"dispersion", "hv", "rayleigh_hv", "hvsr"})
 DISPERSION_FORWARD_KEYS = frozenset({"algorithm", "dc", "dt"})
 HV_FORWARD_KEYS = frozenset({"algorithm", "dc"})
+HVSR_FORWARD_KEYS = frozenset(
+    {
+        "horizontal_definition",
+        "max_rayleigh_modes",
+        "max_love_modes",
+        "include_body_waves",
+        "solver",
+        "allow_incomplete",
+        "dispersion_step_km_s",
+        "body_quadrature_rtol",
+    }
+)
 DISPERSION_OBSERVATION_KEYS = DISPERSION_FORWARD_KEYS | {
     "file",
     "periods",
@@ -191,6 +207,16 @@ HV_OBSERVATION_KEYS = HV_FORWARD_KEYS | {
     "sigma",
     "mode",
     "wave",
+    "noise_parameter",
+}
+HVSR_OBSERVATION_KEYS = HVSR_FORWARD_KEYS | {
+    "file",
+    "periods",
+    "hv",
+    "values",
+    "sigma",
+    "x_axis",
+    "space",
     "noise_parameter",
 }
 
@@ -260,7 +286,12 @@ def validate_obs_config(config: Any) -> None:
     if forward is not None:
         _check_observation_types(forward, where="forward")
         for name, settings in forward.items():
-            allowed = DISPERSION_FORWARD_KEYS if name == "dispersion" else HV_FORWARD_KEYS
+            if name == "dispersion":
+                allowed = DISPERSION_FORWARD_KEYS
+            elif name == "hvsr":
+                allowed = HVSR_FORWARD_KEYS
+            else:
+                allowed = HV_FORWARD_KEYS
             check_keys(settings, allowed, where=f"forward.{name}")
 
 
@@ -402,7 +433,12 @@ def _validate_sampler(sampler: Any) -> None:
 def _validate_observations(observations: Any, *, where: str) -> None:
     _check_observation_types(observations, where=where)
     for name, entry in observations.items():
-        allowed = DISPERSION_OBSERVATION_KEYS if name == "dispersion" else HV_OBSERVATION_KEYS
+        if name == "dispersion":
+            allowed = DISPERSION_OBSERVATION_KEYS
+        elif name == "hvsr":
+            allowed = HVSR_OBSERVATION_KEYS
+        else:
+            allowed = HV_OBSERVATION_KEYS
         check_keys(entry, allowed, where=f"{where}.{name}")
 
 

@@ -132,6 +132,53 @@ class RayleighHVRequest:
 
 
 @dataclass(frozen=True)
+class DiffuseFieldHVRequest:
+    """Request for diffuse-field H/V spectral ratio (DFA HVSR) prediction."""
+
+    periods: ArrayLike
+    horizontal_definition: str = "sum"
+    max_rayleigh_modes: int = 20
+    max_love_modes: int = 20
+    include_body_waves: bool = True
+    solver: str = "auto"
+    allow_incomplete: bool = False
+    dispersion_step_km_s: float = 0.001
+    body_quadrature_rtol: float = 1.0e-6
+
+    def __post_init__(self):
+        object.__setattr__(self, "periods", _as_periods(self.periods))
+        horizontal = str(self.horizontal_definition).lower()
+        if horizontal not in {"sum", "mean"}:
+            raise ValueError("horizontal_definition must be 'sum' or 'mean'.")
+        object.__setattr__(self, "horizontal_definition", horizontal)
+        if self.max_rayleigh_modes < 0 or self.max_love_modes < 0:
+            raise ValueError("max_rayleigh_modes and max_love_modes must be non-negative.")
+        if not isinstance(self.include_body_waves, bool):
+            raise TypeError("include_body_waves must be a boolean.")
+        if not isinstance(self.allow_incomplete, bool):
+            raise TypeError("allow_incomplete must be a boolean.")
+        if (
+            self.max_rayleigh_modes == 0
+            and self.max_love_modes == 0
+            and not self.include_body_waves
+        ):
+            raise ValueError("At least one surface- or body-wave contribution is required.")
+        solver = str(self.solver).lower()
+        if solver not in {"auto", "fortran", "native"}:
+            raise ValueError("solver must be 'auto', 'fortran', or 'native'.")
+        object.__setattr__(self, "solver", solver)
+        if not np.isfinite(self.dispersion_step_km_s) or self.dispersion_step_km_s <= 0.0:
+            raise ValueError("dispersion_step_km_s must be positive and finite.")
+        if not np.isfinite(self.body_quadrature_rtol) or not (
+            1.0e-12 <= self.body_quadrature_rtol <= 1.0e-1
+        ):
+            raise ValueError("body_quadrature_rtol must lie in [1e-12, 0.1].")
+
+
+HVRequest = RayleighHVRequest | DiffuseFieldHVRequest
+
+
+@dataclass(frozen=True)
 class ReceiverFunctionRequest:
     """Request for a synthetic P receiver function (see `seisforge.rf.synthetic`).
 
@@ -179,9 +226,88 @@ class RayleighHVPrediction:
 
 
 @dataclass(frozen=True)
+class DiffuseFieldHVPrediction:
+    periods: np.ndarray
+    hv: np.ndarray
+    horizontal_definition: str
+    backend: str
+    observable: str = "diffuse_field_hvsr"
+
+
+HVPrediction = RayleighHVPrediction | DiffuseFieldHVPrediction
+
+TWTT_PHASES = ("P", "S")
+
+
+@dataclass(frozen=True)
+class InterfaceTWTTRequest:
+    """Request for zero-offset or constant-slowness two-way travel time to a model interface.
+
+    Conventions
+    -----------
+    - ``interface_index`` identifies the boundary between segment
+      ``interface_index`` and segment ``interface_index + 1`` using
+      ``LayeredModel.segment_index`` (0 is the shallowest explicit interface,
+      e.g. sediment-basement).
+    - ``phases`` selects P-wave (``"P"``, using ``model.vp``) and/or S-wave
+      (``"S"``, using ``model.vs``) two-way travel time.
+    - ``slowness_s_per_km`` is horizontal ray parameter ``p >= 0`` in s/km.
+      ``p = 0`` gives vertical incidence ``2 * sum(h_j / v_j)``; ``p > 0``
+      gives ``2 * sum(h_j * sqrt(1/v_j^2 - p^2))`` (Snell's law for a 1D
+      layered stack, capturing non-vertical incidence bias).
+    """
+
+    interface_index: int = 0
+    phases: tuple[str, ...] = ("P", "S")
+    slowness_s_per_km: float = 0.0
+
+    def __post_init__(self):
+        if not isinstance(self.interface_index, (int, np.integer)) or isinstance(
+            self.interface_index, bool
+        ):
+            raise ValueError("interface_index must be an integer.")
+        if int(self.interface_index) < 0:
+            raise ValueError("interface_index must be non-negative.")
+        object.__setattr__(self, "interface_index", int(self.interface_index))
+
+        if isinstance(self.phases, str):
+            raw_phases = (self.phases,)
+        else:
+            raw_phases = tuple(self.phases)
+        if not raw_phases:
+            raise ValueError("phases must not be empty.")
+        normalized: list[str] = []
+        for phase in raw_phases:
+            p_str = str(phase).upper()
+            if p_str not in TWTT_PHASES:
+                raise ValueError(f"phase must be one of {TWTT_PHASES}, got {phase!r}.")
+            if p_str in normalized:
+                raise ValueError(f"Duplicate phase {p_str!r} in InterfaceTWTTRequest.")
+            normalized.append(p_str)
+        object.__setattr__(self, "phases", tuple(normalized))
+
+        p = float(self.slowness_s_per_km)
+        if not np.isfinite(p) or p < 0.0:
+            raise ValueError("slowness_s_per_km must be finite and non-negative.")
+        object.__setattr__(self, "slowness_s_per_km", p)
+
+
+@dataclass(frozen=True)
+class InterfaceTWTTPrediction:
+    """Two-way travel time and normal-incidence impedance reflectivity at an interface."""
+
+    phases: tuple[str, ...]
+    twtt_s: np.ndarray
+    reflectivity: np.ndarray
+    interface_depth_km: float
+    slowness_s_per_km: float = 0.0
+    observable: str = "interface_twtt"
+
+
+@dataclass(frozen=True)
 class JointPrediction:
     dispersion: DispersionPrediction | None = None
-    hv: RayleighHVPrediction | None = None
+    hv: HVPrediction | None = None
 
 
 def predict_dispersion(
@@ -245,6 +371,115 @@ def predict_rayleigh_hv(
     )
 
 
+def _select_diffuse_field_solver(
+    solver: str,
+    *,
+    dispersion_step_km_s: float = 0.001,
+    body_quadrature_rtol: float = 1.0e-6,
+):
+    from seisforge.hvsr import (
+        FortranDiffuseFieldSolver,
+        NativeDiffuseFieldSolver,
+        fortran_extension_available,
+    )
+
+    kwargs = {
+        "dispersion_step_km_s": float(dispersion_step_km_s),
+        "body_quadrature_rtol": float(body_quadrature_rtol),
+    }
+    if solver == "native":
+        return NativeDiffuseFieldSolver(**kwargs)
+    if solver == "fortran":
+        if not fortran_extension_available():
+            raise RuntimeError(
+                "Requested diffuse-field HVSR solver 'fortran', "
+                "but the compiled Fortran extension is not available."
+            )
+        return FortranDiffuseFieldSolver(**kwargs)
+    # solver == "auto"
+    if fortran_extension_available():
+        return FortranDiffuseFieldSolver(**kwargs)
+    return NativeDiffuseFieldSolver(**kwargs)
+
+
+def predict_diffuse_field_hv(
+    model: LayeredModel,
+    request: DiffuseFieldHVRequest,
+) -> DiffuseFieldHVPrediction:
+    """Predict diffuse-field H/V spectral ratio via ``seisforge.hvsr``."""
+    from seisforge.hvsr import (
+        DiffuseFieldSettings,
+        ElasticLayerModel,
+        ForwardStatus,
+        predict_diffuse_field_hvsr,
+    )
+
+    solver = _select_diffuse_field_solver(
+        request.solver,
+        dispersion_step_km_s=request.dispersion_step_km_s,
+        body_quadrature_rtol=request.body_quadrature_rtol,
+    )
+    try:
+        elastic_model = ElasticLayerModel(
+            thickness_km=model.thickness[:-1],
+            vp_km_s=model.vp,
+            vs_km_s=model.vs,
+            density_g_cm3=model.rho,
+        )
+    except ValueError as exc:
+        raise ForwardError(f"Diffuse-field HVSR model conversion failed: {exc}") from exc
+
+    settings = DiffuseFieldSettings(
+        max_rayleigh_modes=request.max_rayleigh_modes,
+        max_love_modes=request.max_love_modes,
+        include_body_waves=request.include_body_waves,
+        horizontal_definition=request.horizontal_definition,
+    )
+    frequencies_hz = 1.0 / request.periods
+    try:
+        result = predict_diffuse_field_hvsr(
+            elastic_model,
+            frequencies_hz,
+            solver=solver,
+            settings=settings,
+        )
+    except (ZeroDivisionError, np.linalg.LinAlgError) as exc:
+        raise ForwardError(f"Diffuse-field HVSR prediction failed: {exc}") from exc
+
+    for diag in result.diagnostics:
+        if diag.status == ForwardStatus.INVALID:
+            raise ForwardError(
+                f"Diffuse-field HVSR invalid at {diag.frequency_hz:.6g} Hz: {diag.message}"
+            )
+        if not request.allow_incomplete and diag.status != ForwardStatus.OK:
+            detail = diag.message or "; ".join(issue.describe() for issue in diag.issues)
+            raise ForwardError(
+                f"Diffuse-field HVSR incomplete at {diag.frequency_hz:.6g} Hz: {detail}"
+            )
+
+    hv = _check_finite(result.hvsr, name="diffuse-field HVSR")
+    return DiffuseFieldHVPrediction(
+        periods=request.periods.copy(),
+        hv=hv,
+        horizontal_definition=result.horizontal_definition.value,
+        backend=result.backend,
+    )
+
+
+def predict_hv(
+    model: LayeredModel,
+    request: HVRequest,
+) -> HVPrediction:
+    """Dispatch an H/V forward request to the Rayleigh or diffuse-field solver."""
+    if isinstance(request, DiffuseFieldHVRequest):
+        return predict_diffuse_field_hv(model, request)
+    if isinstance(request, RayleighHVRequest):
+        return predict_rayleigh_hv(model, request)
+    raise TypeError(
+        f"Expected RayleighHVRequest or DiffuseFieldHVRequest, got {type(request).__name__}."
+    )
+
+
 def predict_receiver_function(
     model: LayeredModel,
     request: ReceiverFunctionRequest,
@@ -278,7 +513,7 @@ def predict_receiver_function(
 def predict_joint(
     model: LayeredModel,
     dispersion_request: DispersionRequest | None = None,
-    hv_request: RayleighHVRequest | None = None,
+    hv_request: HVRequest | None = None,
 ) -> JointPrediction:
     """Run all requested forward calculations for a model."""
     if dispersion_request is None and hv_request is None:
@@ -289,5 +524,78 @@ def predict_joint(
         if dispersion_request is not None
         else None
     )
-    hv = predict_rayleigh_hv(model, hv_request) if hv_request is not None else None
+    hv = predict_hv(model, hv_request) if hv_request is not None else None
     return JointPrediction(dispersion=dispersion, hv=hv)
+
+
+def predict_interface_twtt(
+    model: LayeredModel,
+    request: InterfaceTWTTRequest,
+) -> InterfaceTWTTPrediction:
+    """Predict P/S two-way travel time and impedance reflectivity for a model interface.
+
+    The interface is located via ``model.segment_index`` as the boundary between
+    layers with ``segment_index <= request.interface_index`` (overburden) and
+    ``segment_index > request.interface_index`` (substratum).
+
+    Failure policy: raises `ForwardError` if ``model.segment_index`` is absent,
+    the requested interface does not exist in the model, any overburden layer
+    is a half-space (zero thickness), or ``request.slowness_s_per_km`` is
+    critical/post-critical (``p >= 1 / v_j``) in any overburden layer.
+    """
+    if model.segment_index is None:
+        raise ForwardError(
+            "LayeredModel has no segment_index provenance; cannot locate interface."
+        )
+    seg = np.asarray(model.segment_index, dtype=int)
+    if len(seg) != len(model.thickness):
+        raise ForwardError("LayeredModel.segment_index length does not match layer count.")
+
+    above_mask = seg <= request.interface_index
+    below_mask = seg > request.interface_index
+    if not np.any(above_mask) or not np.any(below_mask):
+        raise ForwardError(
+            f"Interface index {request.interface_index} is not present in model segments."
+        )
+
+    above_indices = np.flatnonzero(above_mask)
+    below_indices = np.flatnonzero(below_mask)
+    if int(above_indices[-1]) + 1 != int(below_indices[0]):
+        raise ForwardError(
+            f"Segments around interface {request.interface_index} are not contiguous."
+        )
+
+    thickness_above = model.thickness[above_mask]
+    if np.any(thickness_above <= 0.0):
+        raise ForwardError(
+            f"Overburden above interface {request.interface_index} contains a zero-thickness layer."
+        )
+
+    i_above = int(above_indices[-1])
+    i_below = int(below_indices[0])
+    interface_depth_km = float(np.sum(thickness_above))
+    p = request.slowness_s_per_km
+
+    twtt_values = np.empty(len(request.phases), dtype=float)
+    refl_values = np.empty(len(request.phases), dtype=float)
+    for idx, phase in enumerate(request.phases):
+        velocities = model.vp if phase == "P" else model.vs
+        v_above = velocities[above_mask]
+        radicand = 1.0 / (v_above**2) - p**2
+        if np.any(radicand <= 0.0):
+            raise ForwardError(
+                f"Slowness {p:g} s/km is critical or post-critical for {phase} wave "
+                f"above interface {request.interface_index}."
+            )
+        twtt_values[idx] = float(2.0 * np.sum(thickness_above * np.sqrt(radicand)))
+        z_above = float(model.rho[i_above] * velocities[i_above])
+        z_below = float(model.rho[i_below] * velocities[i_below])
+        refl_values[idx] = float((z_below - z_above) / (z_below + z_above))
+
+    return InterfaceTWTTPrediction(
+        phases=request.phases,
+        twtt_s=_check_finite(twtt_values, name="interface TWTT"),
+        reflectivity=_check_finite(refl_values, name="interface reflectivity"),
+        interface_depth_km=interface_depth_km,
+        slowness_s_per_km=p,
+    )

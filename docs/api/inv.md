@@ -59,6 +59,7 @@
         - VpGreaterThanVsConstraint
         - VpVsRangeConstraint
         - BoundaryNonDecreasingVsConstraint
+        - InterfaceReflectivityConstraint
         - VsRangeConstraint
         - MonotonicVsConstraint
         - MaxVsGradientConstraint
@@ -94,6 +95,9 @@
       members:
         - DispersionObservation
         - RayleighHVObservation
+        - DiffuseFieldHVObservation
+        - InterfaceTWTTObservation
+        - LikelihoodTerm
         - evaluate_joint_likelihood
         - gaussian_observable_fit
 
